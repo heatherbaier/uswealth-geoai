@@ -28,3 +28,14 @@ wc_tiles/
 # (has to stay below the general ignore rules above or it won't win)
 !out_cross_quarter/
 !out_cross_quarter/**
+
+# Land-cover fractions (compute_landcover.py's own output) are small,
+# versioned data, unlike the rest of ./data/ -- only the lc_<state>.csv
+# files themselves are tracked. Everything else under data/land_cover/
+# (cached WorldCover tiles, raw per-class pixel count JSONs) stays
+# ignored, same as the rest of ./data/.
+!/data/
+/data/*
+!/data/land_cover/
+/data/land_cover/*
+!/data/land_cover/lc_*.csv
