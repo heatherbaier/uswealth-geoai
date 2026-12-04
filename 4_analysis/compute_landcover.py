@@ -247,7 +247,7 @@ def main():
                     help="Tract shapefile to use (default: looked up from --state, see DEFAULT_SHP)")
     p.add_argument("--year", type=int, default=2021, choices=[2020, 2021],
                     help="WorldCover product year (2021 = v200, 2020 = v100)")
-    p.add_argument("--out-dir", type=Path, default=Path("./wc"),
+    p.add_argument("--out-dir", type=Path, default=Path("./data/land_cover/"),
                     help="Where to cache downloaded tiles + raw counts JSON")
     p.add_argument("--out-csv", type=Path, default=None,
                     help="Output lc.csv path (default: ./lc_<state>.csv)")
@@ -255,7 +255,7 @@ def main():
 
     state = args.state.upper()
     tract_shp = args.tract_shp or Path(DEFAULT_SHP[state])
-    out_csv = args.out_csv or Path(f"./lc_{state.lower()}.csv")
+    out_csv = Path(f"{args.out_dir}/lc_{state.lower()}.csv")
     if tract_shp.is_dir():
         raise SystemExit(
             f"--tract-shp {tract_shp} is a directory, not a .shp file. If it "
