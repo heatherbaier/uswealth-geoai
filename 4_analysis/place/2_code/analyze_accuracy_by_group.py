@@ -1,31 +1,3 @@
-"""
-Analysis 13: Cross-season R² accuracy by dominant land cover class and wealth quintile.
-
-Answers "where and when is accuracy change worst?" at two dimensions that
-Analyses 10–12 could not resolve:
-
-  (a) LAND COVER TYPE — does Q1→Q3 accuracy degradation hit cropland-dominant
-      tracts harder than built-up or tree-cover tracts?
-
-  (b) WEALTH QUINTILE — does cross-season R² loss concentrate in the poorest
-      or richest tracts, or is it uniform across the wealth spectrum?
-
-This directly extends Analysis 10 (R² by RUCA × 256 transfer pairs) using
-the same 256 (train_q × train_year → test_q × test_year) combinations and
-the same R²/bias/RMSE metrics — but stratified by dominant LC class and
-wealth quintile instead of RUCA.
-
-Key distinction from Analysis 12:
-  Analysis 12 measures seasonal *instability* (prediction SD) from the
-  within-season diagonal only. This analysis measures R² *accuracy change*
-  across all 256 transfer pairs — a different and more direct measure of
-  "where and when does accuracy change most."
-
-Run from repo root or from this folder:
-    python Individual_States/13_accuracy_by_lc_wealth/analyze_accuracy_by_group.py
-    python Individual_States/13_accuracy_by_lc_wealth/analyze_accuracy_by_group.py --states oh pa
-"""
-
 import argparse
 import re
 from pathlib import Path

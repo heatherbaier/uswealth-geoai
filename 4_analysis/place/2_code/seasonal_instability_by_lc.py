@@ -1,38 +1,3 @@
-"""
-Analysis 12b: Seasonal instability of wealth predictions across all land cover types.
-
-Uses the same per-tract seasonal instability measure as Analysis 12a
-(SD of quarter-mean predictions) and examines ALL ESA WorldCover land cover
-classes — not just agricultural ones — to determine which landscape types
-are associated with higher or lower seasonal prediction variance.
-
-The RUCA confound: cropland correlates with rural tracts (which Analyses 10–11
-show are more seasonally unstable). This script addresses it by running
-correlations and OLS both on the full sample AND restricted to Metropolitan
-tracts only, where rural-ness cannot explain the LC effect.
-
-Analyses:
-  1. Pearson r(lc_class, seasonal_std) for every LC class, per state + pooled.
-  2. Same correlations stratified by RUCA category.
-  3. OLS: seasonal_std ~ all LC classes minus reference, per state (full + metro-only).
-  4. Summary heatmap: r values for all classes × states in one figure.
-  5. Per-state scatter grid: one panel per LC class (all classes shown).
-  6. Dominant-class analysis: group tracts by which LC class has the highest
-     fraction, compare mean instability across landscape types.
-
-Outputs:
-  instability_lc_corr.csv           Pearson r per LC class × state/pooled
-  instability_lc_corr_by_ruca.csv   Pearson r per LC class × state × RUCA
-  instability_lc_ols.csv            OLS coefficients, full + metro-only
-  instability_lc_corr_heatmap.png   heatmap: r values (all classes × all states)
-  instability_lc_scatter_{state}.png  per-state grid of all LC class scatter plots
-  instability_by_dominant_lc.png    boxplot by dominant LC class
-
-Usage:
-    python Individual_States/12_lc_analysis/seasonal_instability_by_lc.py
-    python Individual_States/12_lc_analysis/seasonal_instability_by_lc.py --states oh pa
-"""
-
 import argparse
 import re
 import warnings

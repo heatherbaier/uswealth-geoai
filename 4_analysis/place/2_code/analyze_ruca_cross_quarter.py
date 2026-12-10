@@ -1,31 +1,3 @@
-"""
-Analysis 10: RUCA Urban/Rural Cross-Season Transfer Penalty
------------------------------------------------------------
-Extends Analysis 09 (within-season RUCA split) to the full cross-quarter
-setting using all 16 × 16 = 256 (train_quarter, test_quarter) transfer pairs.
-
-Questions:
-  Q1. Does the cross-season transfer penalty (within-season R² minus
-      cross-season R²) differ by RUCA urbanicity?
-      Hypothesis: Rural/SmallTown tracts suffer a larger penalty because
-      seasonal crops and vegetation change the spectral signal more than
-      the stable built environment of metropolitan tracts.
-
-  Q2. Is the winter-to-summer (Q1→Q3) transfer direction more damaging for
-      rural tracts than the reverse (Q3→Q1)?
-
-  Q3. Does cross-season transfer introduce a systematic signed bias
-      (over/under-prediction) that varies with urbanicity?
-
-States: AZ, CA, OH, PA  (GA excluded — incomplete cross-quarter data)
-
-Data source:
-  uswealth-geoai/out_cross_quarter/cross_quarter_csvs/{state}/{train_qtr}/*.csv
-
-Run from repo root:
-  python Individual_States/10_ruca_cross_quarter_crossSeason/analyze_ruca_cross_quarter.py
-"""
-
 import re
 from pathlib import Path
 import warnings

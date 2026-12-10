@@ -1,32 +1,3 @@
-"""
-Analysis 12a: Seasonal instability of wealth predictions across the full wealth spectrum.
-
-Seasonal instability = per-tract SD of predictions across Q1–Q4 within-season
-diagonal runs, where each quarter's value is first averaged over 2016–2019 to
-isolate season-to-season variance from year-to-year noise.
-
-Covers the full wealth spectrum (poorest Q1 → richest Q5):
-  1. Mean seasonal_std by quintile, per state + pooled (table).
-  2. Pearson and Spearman r(wealth label, seasonal_std), per state + pooled.
-  3. Kruskal-Wallis H test: does instability differ across quintiles?
-  4. Per-quarter mean prediction by quintile — which season is least stable
-     for which wealth group, and in which direction (over/under-prediction)?
-  5. Seasonal bias table: mean(pred − label) by quintile × quarter, showing
-     where the model systematically over- or under-predicts.
-
-Outputs:
-  instability_by_tract.csv           per-tract seasonal_std, label, wealth_quintile
-  instability_by_quintile.csv        mean/median seasonal_std by state × quintile
-  seasonal_bias_by_quintile.csv      mean bias by state × quintile × quarter
-  instability_by_quintile_boxplot.png  distribution of instability per quintile
-  instability_by_quintile_line.png     mean instability across Q1→Q5 per state
-  seasonal_profile_by_quintile.png     per-quarter mean pred vs true label by quintile
-
-Usage:
-    python Individual_States/12_lc_analysis/seasonal_instability_by_wealth.py
-    python Individual_States/12_lc_analysis/seasonal_instability_by_wealth.py --states oh pa
-"""
-
 import argparse
 import re
 from pathlib import Path

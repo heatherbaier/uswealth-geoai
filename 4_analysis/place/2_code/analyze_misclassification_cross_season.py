@@ -1,37 +1,3 @@
-"""
-Analysis 11: Quintile Misclassification in Cross-Season Transfer
-----------------------------------------------------------------
-Extends Analysis 03 (within-season quintile misclassification) to the
-cross-quarter setting.  For each of the 16 × 16 = 256 (train_quarter,
-test_quarter) transfer pairs the script asks:
-
-  Q1. Does the gross misclassification rate (|pred_quintile − true_quintile| > 1)
-      increase for cross-season transfers relative to within-season transfers?
-      Hypothesis: Off-diagonal transfers are noisier and push more tracts
-      across the wrong quintile boundary.
-
-  Q2. Is the misclassification penalty larger for Rural/SmallTown tracts than
-      Metropolitan tracts when crossing seasons?
-      Hypothesis: Rural tracts' wealth signal is more spectral-season-dependent,
-      so cross-season models assign wrong quintiles more often there.
-
-  Q3. Does cross-season transfer introduce a systematic directional error —
-      e.g., does applying a winter-trained model to summer imagery cause
-      the model to over-predict wealth (positive directional bias) in rural tracts
-      due to summer vegetation inflating the spectral signal?
-
-States: AZ, CA, OH, PA  (GA excluded — incomplete cross-quarter data)
-
-Data source:
-  uswealth-geoai/out_cross_quarter/cross_quarter_csvs/{state}/{train_qtr}/*.csv
-
-Quintile assignment: state-level bins derived from the pooled label distribution
-across all test tracts for that state (consistent across all transfer pairs).
-
-Run from repo root:
-  python Individual_States/11_misclassification_crossSeason/analyze_misclassification_cross_season.py
-"""
-
 import re
 from pathlib import Path
 import warnings
