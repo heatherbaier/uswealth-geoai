@@ -124,7 +124,8 @@ def next_version(output_dir: str, exp_base: str) -> str:
     return f"v{n}"
 
 
-def build_config(state, year, quarter, variable, epochs, lr, batch_size, version, registry):
+def build_config(state, year, quarter, variable, epochs, lr, batch_size, version, registry,
+                  model_name="swin", model_params=None):
     st = resolve_state_settings(state, registry)
 
     data_root = st["data_root_template"].format(state=state, year=year, quarter=quarter)
@@ -134,7 +135,16 @@ def build_config(state, year, quarter, variable, epochs, lr, batch_size, version
     data_root = data_root if data_root.endswith("/") else data_root + "/"
     output_dir = data_root + "artifacts/"
 
+    # Only non-default backbones get folded into exp_base -- keeps every
+    # existing/default "swin" run's experiment_name and checkpoint path
+    # byte-identical to before this option existed. A second backbone
+    # trained on the same state/quarter/year/variable needs its own name
+    # here, same reasoning as variable already being in exp_base: two
+    # different things trained on the same (state, quarter, year) must not
+    # silently share one version-numbered output_dir.
     exp_base = f"{state}_q{quarter}_{year}_{variable}"
+    if model_name != "swin":
+        exp_base = f"{exp_base}_{model_name}"
     version = version or next_version(output_dir, exp_base)
     experiment_name = f"{exp_base}_{version}"
 
@@ -159,8 +169,8 @@ def build_config(state, year, quarter, variable, epochs, lr, batch_size, version
             "band_std": st["band_std"],
         },
         "model": {
-            "name": "swin",
-            "params": {"in_channels": st["in_channels"]},
+            "name": model_name,
+            "params": {"in_channels": st["in_channels"], **(model_params or {})},
         },
         "trainer": {
             "epochs": epochs,
@@ -194,6 +204,12 @@ def main():
     p.add_argument("--epochs", type=int, default=200)
     p.add_argument("--lr", type=float, default=0.00001)
     p.add_argument("--batch-size", type=int, default=64)
+    p.add_argument("--model-name", default="swin",
+                    help="sail ModelRegistry name (default: swin, i.e. ImageNet Swin-V2-T, "
+                         "unchanged from before this option existed). Other registered backbones, "
+                         "e.g. satlas_swin, use this project's full 12-band stack by default too -- "
+                         "band subsetting for a backbone pretrained on fewer/different bands is "
+                         "handled inside that backbone's own sail model wrapper, not here.")
     p.add_argument("--version", default=None,
                     help="Default: auto-detect the next unused v<N> for this "
                          "state/quarter/year/variable combo")
@@ -218,11 +234,13 @@ def main():
     cfg, experiment_name = build_config(
         args.state, args.year, args.quarter, args.variable,
         args.epochs, args.lr, args.batch_size, args.version, registry,
+        model_name=args.model_name,
     )
 
+    model_suffix = "" if args.model_name == "swin" else f"_{args.model_name}"
     out_path = args.out or os.path.join(
         PROJECT_ROOT, "configs", "sail", "tlags", args.state,
-        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}_train.yml"
+        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}{model_suffix}_train.yml"
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as f:
