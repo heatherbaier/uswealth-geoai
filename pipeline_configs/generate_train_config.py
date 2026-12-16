@@ -92,6 +92,12 @@ TARGET_CHOICES = [
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state_registry.yml")
 
+# sail model wrappers that re-scale sail's z-scored image batch into their
+# own pretrained input convention at forward time, and so need this state's
+# band_mean/band_std passed into model.params (not just dataset.*) to undo
+# that z-score -- see e.g. sail's SatlasSwinRegressor.
+BACKBONES_NEEDING_BAND_STATS = {"satlas_swin"}
+
 
 def load_registry(path=REGISTRY_PATH):
     with open(path) as f:
@@ -148,6 +154,16 @@ def build_config(state, year, quarter, variable, epochs, lr, batch_size, version
     version = version or next_version(output_dir, exp_base)
     experiment_name = f"{exp_base}_{version}"
 
+    model_params = dict(model_params or {})
+    if model_name in BACKBONES_NEEDING_BAND_STATS:
+        # These backbones re-scale sail's z-scored image batch into their
+        # own pretrained input convention at forward time (see e.g. sail's
+        # SatlasSwinRegressor), which means undoing this state's own
+        # z-score first -- they need the exact same band_mean/band_std
+        # passed to the dataset above, not a copy that could drift.
+        model_params.setdefault("band_mean", st["band_mean"])
+        model_params.setdefault("band_std", st["band_std"])
+
     cfg = {
         "task": "train",
         "experiment_name": experiment_name,
@@ -170,7 +186,7 @@ def build_config(state, year, quarter, variable, epochs, lr, batch_size, version
         },
         "model": {
             "name": model_name,
-            "params": {"in_channels": st["in_channels"], **(model_params or {})},
+            "params": {"in_channels": st["in_channels"], **model_params},
         },
         "trainer": {
             "epochs": epochs,
