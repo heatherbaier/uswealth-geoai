@@ -95,8 +95,8 @@ REGISTRY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state_
 # sail model wrappers that re-scale sail's z-scored image batch into their
 # own pretrained input convention at forward time, and so need this state's
 # band_mean/band_std passed into model.params (not just dataset.*) to undo
-# that z-score -- see e.g. sail's SatlasSwinRegressor.
-BACKBONES_NEEDING_BAND_STATS = {"satlas_swin"}
+# that z-score -- see e.g. sail's SatlasSwinRegressor/SSL4EOVitRegressor.
+BACKBONES_NEEDING_BAND_STATS = {"satlas_swin", "ssl4eo_vit"}
 
 
 def load_registry(path=REGISTRY_PATH):
@@ -120,6 +120,19 @@ def resolve_state_settings(state, registry, registry_path=REGISTRY_PATH):
             f"generating train configs for it."
         )
     return st
+
+
+def parse_model_params(entries) -> dict:
+    """['ssl_method=moco', 'foo=bar'] -> {'ssl_method': 'moco', 'foo': 'bar'}.
+    Values stay strings -- every current use (e.g. ssl_method) is a plain
+    string; a backbone needing a non-string value should coerce it itself."""
+    params = {}
+    for entry in entries or []:
+        if "=" not in entry:
+            raise SystemExit(f"--model-param entry {entry!r} must be 'KEY=VALUE'")
+        key, value = entry.split("=", 1)
+        params[key] = value
+    return params
 
 
 def next_version(output_dir: str, exp_base: str) -> str:
@@ -226,6 +239,12 @@ def main():
                          "e.g. satlas_swin, use this project's full 12-band stack by default too -- "
                          "band subsetting for a backbone pretrained on fewer/different bands is "
                          "handled inside that backbone's own sail model wrapper, not here.")
+    p.add_argument("--model-param", nargs="+", default=None, metavar="KEY=VALUE",
+                    help="Extra model.params entries for --model-name, e.g. --model-param "
+                         "ssl_method=moco (see that backbone's own sail wrapper for which keys it "
+                         "takes). band_mean/band_std are auto-filled for backbones that need them "
+                         "(see BACKBONES_NEEDING_BAND_STATS) -- an explicit --model-param for one "
+                         "of those keys overrides the auto-filled value, it doesn't duplicate it.")
     p.add_argument("--version", default=None,
                     help="Default: auto-detect the next unused v<N> for this "
                          "state/quarter/year/variable combo")
@@ -250,7 +269,7 @@ def main():
     cfg, experiment_name = build_config(
         args.state, args.year, args.quarter, args.variable,
         args.epochs, args.lr, args.batch_size, args.version, registry,
-        model_name=args.model_name,
+        model_name=args.model_name, model_params=parse_model_params(args.model_param),
     )
 
     model_suffix = "" if args.model_name == "swin" else f"_{args.model_name}"
