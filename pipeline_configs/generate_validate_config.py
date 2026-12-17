@@ -50,8 +50,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_train_config import (  # noqa: E402
-    PROJECT_ROOT, TARGET_CHOICES,
-    load_registry, resolve_state_settings, write_job_file,
+    BACKBONES_NEEDING_BAND_STATS, PROJECT_ROOT, TARGET_CHOICES,
+    load_registry, parse_model_params, resolve_state_settings, write_job_file,
 )
 
 
@@ -76,7 +76,8 @@ def latest_existing_version(output_dir: str, exp_base: str) -> str:
     return f"v{max(existing)}"
 
 
-def build_config(state, year, quarter, variable, version, new, device, registry):
+def build_config(state, year, quarter, variable, version, new, device, registry,
+                  model_name="swin", model_params=None):
     st = resolve_state_settings(state, registry)
 
     data_root = st["data_root_template"].format(state=state, year=year, quarter=quarter)
@@ -86,9 +87,21 @@ def build_config(state, year, quarter, variable, version, new, device, registry)
     data_root = data_root if data_root.endswith("/") else data_root + "/"
     output_dir = data_root + "artifacts/"
 
+    # Must match generate_train_config.py's own exp_base exactly -- that's
+    # the directory name a real `task: train` run for this backbone
+    # actually wrote (see that script's comment on why non-"swin" backbones
+    # get their own suffix), so this is what finds it, not just naming
+    # symmetry for its own sake.
     exp_base = f"{state}_q{quarter}_{year}_{variable}"
+    if model_name != "swin":
+        exp_base = f"{exp_base}_{model_name}"
     version = version or latest_existing_version(output_dir, exp_base)
     experiment_name = f"{exp_base}_{version}"
+
+    model_params = dict(model_params or {})
+    if model_name in BACKBONES_NEEDING_BAND_STATS:
+        model_params.setdefault("band_mean", st["band_mean"])
+        model_params.setdefault("band_std", st["band_std"])
 
     cfg = {
         "task": "validate",
@@ -107,8 +120,8 @@ def build_config(state, year, quarter, variable, version, new, device, registry)
             "band_std": st["band_std"],
         },
         "model": {
-            "name": "swin",
-            "params": {"in_channels": st["in_channels"]},
+            "name": model_name,
+            "params": {"in_channels": st["in_channels"], **model_params},
         },
         "validator": {
             "device": device,
@@ -124,6 +137,14 @@ def main():
     p.add_argument("--year", required=True, type=int)
     p.add_argument("--quarter", required=True, type=int, choices=[1, 2, 3, 4])
     p.add_argument("--variable", required=True, choices=TARGET_CHOICES)
+    p.add_argument("--model-name", default="swin",
+                    help="Must match the --model-name the run being validated was TRAINED with "
+                         "(default: swin) -- this is what finds that run's checkpoint directory "
+                         "(see exp_base in build_config) and builds the right backbone to load it into.")
+    p.add_argument("--model-param", nargs="+", default=None, metavar="KEY=VALUE",
+                    help="Extra model.params entries for --model-name, same as "
+                         "generate_train_config.py's --model-param (e.g. ssl_method=moco). Match "
+                         "whatever the run being validated was trained with.")
     p.add_argument("--version", default=None,
                     help="Which trained v<N> to validate. Default: the latest "
                          "one that already exists for this state/quarter/year/variable")
@@ -154,11 +175,13 @@ def main():
     cfg, experiment_name = build_config(
         args.state, args.year, args.quarter, args.variable,
         args.version, args.new, args.device, registry,
+        model_name=args.model_name, model_params=parse_model_params(args.model_param),
     )
 
+    model_suffix = "" if args.model_name == "swin" else f"_{args.model_name}"
     out_path = args.out or os.path.join(
         PROJECT_ROOT, "configs", "sail", "tlags", args.state,
-        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}_validate.yml"
+        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}{model_suffix}_validate.yml"
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as f:
