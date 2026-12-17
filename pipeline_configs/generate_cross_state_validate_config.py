@@ -100,8 +100,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_train_config import (  # noqa: E402
-    PROJECT_ROOT, TARGET_CHOICES,
-    load_registry, resolve_state_settings, write_job_file,
+    BACKBONES_NEEDING_BAND_STATS, PROJECT_ROOT, TARGET_CHOICES,
+    load_registry, parse_model_params, resolve_state_settings, write_job_file,
 )
 from generate_validate_config import latest_existing_version  # noqa: E402
 
@@ -116,7 +116,8 @@ CROSS_STATE_SUBDIR = "cross_state"
 
 def build_config(model_state, variable, model_year, model_quarter,
                   imagery_state, imagery_year, imagery_quarter,
-                  version, device, registry):
+                  version, device, registry,
+                  model_name="swin", model_params=None):
     model_st = resolve_state_settings(model_state, registry)
 
     model_data_root = model_st["data_root_template"].format(
@@ -124,9 +125,20 @@ def build_config(model_state, variable, model_year, model_quarter,
     model_data_root = model_data_root if model_data_root.endswith("/") else model_data_root + "/"
     model_output_dir = model_data_root + "artifacts/"
 
+    # Must match generate_train_config.py's own exp_base exactly -- see
+    # generate_validate_config.py's identical comment for why.
     exp_base = f"{model_state}_q{model_quarter}_{model_year}_{variable}"
+    if model_name != "swin":
+        exp_base = f"{exp_base}_{model_name}"
     version = version or latest_existing_version(model_output_dir, exp_base)
     experiment_name = f"{exp_base}_{version}"
+
+    # The MODEL's own (source-state) band_mean/band_std, matching
+    # dataset.band_mean/band_std below -- same reasoning, same source.
+    model_params = dict(model_params or {})
+    if model_name in BACKBONES_NEEDING_BAND_STATS:
+        model_params.setdefault("band_mean", model_st["band_mean"])
+        model_params.setdefault("band_std", model_st["band_std"])
 
     imagery_st = resolve_state_settings(imagery_state, registry)
     imagery_data_root = imagery_st["data_root_template"].format(
@@ -168,11 +180,11 @@ def build_config(model_state, variable, model_year, model_quarter,
             "band_std": model_st["band_std"],
         },
         "model": {
-            "name": "swin",
+            "name": model_name,
             # in_channels must also match what the model was actually
             # trained/built with -- the model's own state, same reasoning
             # as band_mean/band_std above.
-            "params": {"in_channels": model_st["in_channels"]},
+            "params": {"in_channels": model_st["in_channels"], **model_params},
         },
         "validator": {
             "device": device,
@@ -205,6 +217,14 @@ def main():
                     help="Default: same as --model-quarter (holds season fixed, isolating pure "
                          "geographic transfer -- override only if you have a specific reason to "
                          "also vary season, which confounds the two effects)")
+    p.add_argument("--model-name", default="swin",
+                    help="Must match the --model-name --model-year/--model-quarter's run was "
+                         "TRAINED with (default: swin) -- see generate_validate_config.py's "
+                         "identical option for why.")
+    p.add_argument("--model-param", nargs="+", default=None, metavar="KEY=VALUE",
+                    help="Extra model.params entries for --model-name, same as "
+                         "generate_train_config.py's --model-param (e.g. ssl_method=moco). Match "
+                         "whatever --model-year/--model-quarter's run was trained with.")
     p.add_argument("--version", default=None,
                     help="Which trained v<N> of the model to evaluate. Default: latest existing")
     p.add_argument("--device", default="cuda")
@@ -234,6 +254,7 @@ def main():
         PROJECT_ROOT, "configs", "sail", "tlags", model_state, "cross_state"
     )
     os.makedirs(out_dir, exist_ok=True)
+    model_params = parse_model_params(args.model_param)
 
     for imagery_state in args.imagery_states:
         imagery_state = imagery_state.lower()
@@ -252,6 +273,7 @@ def main():
             model_state, args.variable, args.model_year, args.model_quarter,
             imagery_state, imagery_year, imagery_quarter,
             args.version, args.device, registry,
+            model_name=args.model_name, model_params=model_params,
         )
 
         tag = f"{experiment_name}_on_{imagery_state}_{imagery_year}q{imagery_quarter}"
