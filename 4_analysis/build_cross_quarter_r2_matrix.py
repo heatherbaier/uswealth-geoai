@@ -66,12 +66,22 @@ from generate_validate_config import latest_existing_version  # noqa: E402
 from generate_cross_validate_config import parse_imagery_quarter, CROSS_QUARTER_SUBDIR  # noqa: E402
 
 
-def model_ckpt_dir(state, variable, year, quarter, version, registry):
+def model_ckpt_dir(state, variable, year, quarter, version, registry, model_name="swin"):
     st = resolve_state_settings(state, registry)
     data_root = st["data_root_template"].format(state=state, year=year, quarter=quarter)
     data_root = data_root if data_root.endswith("/") else data_root + "/"
     output_dir = data_root + "artifacts/"
+    # Must match generate_train_config.py's own exp_base exactly -- a
+    # non-"swin" run's checkpoint directory is suffixed with its
+    # --model-name, same reasoning as every other script that locates a
+    # trained run by reconstructing its experiment_name (see e.g.
+    # generate_validate_config.py's identical comment). Without this, a
+    # satlas_swin/ssl4eo_vit run's checkpoint either isn't found at all,
+    # or -- if a plain "swin" run for the same state/quarter/year/variable
+    # also exists -- gets silently swapped for THAT one instead.
     exp_base = f"{state}_q{quarter}_{year}_{variable}"
+    if model_name != "swin":
+        exp_base = f"{exp_base}_{model_name}"
     v = version or latest_existing_version(output_dir, exp_base)
     return os.path.join(output_dir, f"{exp_base}_{v}")
 
@@ -136,7 +146,7 @@ def bootstrap_r2(labels: np.ndarray, preds: np.ndarray, n_iters: int, ci: float,
 
 
 def build_matrix(state, variable, quarters, version, registry,
-                  bootstrap_iters=0, ci=0.95, seed=1337):
+                  bootstrap_iters=0, ci=0.95, seed=1337, model_name="swin"):
     labels = [f"Q{q} {y}" for y, q in quarters]
     n = len(quarters)
     r2 = pd.DataFrame(np.nan, index=labels, columns=labels)
@@ -146,7 +156,8 @@ def build_matrix(state, variable, quarters, version, registry,
 
     for i, (model_year, model_quarter) in enumerate(quarters):
         try:
-            ckpt_dir = model_ckpt_dir(state, variable, model_year, model_quarter, version, registry)
+            ckpt_dir = model_ckpt_dir(state, variable, model_year, model_quarter, version, registry,
+                                       model_name=model_name)
         except SystemExit as e:
             print(f"[{labels[i]}] no trained model found, skipping this row entirely: {e}")
             continue
@@ -189,7 +200,7 @@ def build_matrix(state, variable, quarters, version, registry,
     return r2, pearson_r, n_pairs, bootstrap_df
 
 
-def plot_matrix(r2: pd.DataFrame, state: str, variable: str, out_path: str):
+def plot_matrix(r2: pd.DataFrame, state: str, variable: str, out_path: str, model_name: str = "swin"):
     fig, ax = plt.subplots(figsize=(1.2 * len(r2.columns) + 3, 1.2 * len(r2.index) + 3))
 
     finite = r2.values[np.isfinite(r2.values)]
@@ -214,7 +225,8 @@ def plot_matrix(r2: pd.DataFrame, state: str, variable: str, out_path: str):
     ax.set_yticklabels(r2.index)
     ax.set_xlabel("Evaluated on imagery from")
     ax.set_ylabel("Model trained on")
-    ax.set_title(f"{state.upper()} {variable}: cross-quarter R²\n"
+    model_tag = "" if model_name == "swin" else f" ({model_name})"
+    ax.set_title(f"{state.upper()} {variable}{model_tag}: cross-quarter R²\n"
                  f"(diagonal = model's own held-out test set)")
 
     for i in range(len(r2.index)):
@@ -245,7 +257,14 @@ def main():
                     help="YYYYQN tokens used as BOTH rows and columns, e.g. 2016Q1 2016Q2 2016Q3 2016Q4")
     p.add_argument("--version", default=None,
                     help="Trained version to use for every row's model (default: latest existing, per row)")
-    p.add_argument("--out-dir", default=None, help="Default: ./out_cross_quarter/<state>_<variable>")
+    p.add_argument("--model-name", default="swin",
+                    help="Must match the --model-name each row's model was TRAINED with "
+                         "(default: swin) -- this is what finds that run's checkpoint directory, "
+                         "same reasoning as generate_validate_config.py's identical option.")
+    p.add_argument("--out-dir", default=None,
+                    help="Default: ./out_cross_quarter/<state>_<variable>, or "
+                         "./out_cross_quarter/<state>_<variable>_<model-name> for a non-default "
+                         "--model-name, so it doesn't overwrite the swin matrix in the same spot")
     p.add_argument("--bootstrap-iters", type=int, default=0,
                     help="Bootstrap resamples per cell for a CI around that cell's R^2 "
                          "(default 0: skip bootstrapping entirely). Each cell's own preds "
@@ -261,9 +280,12 @@ def main():
     r2, pearson_r, n_pairs, bootstrap_df = build_matrix(
         args.state, args.variable, quarters, args.version, registry,
         bootstrap_iters=args.bootstrap_iters, ci=args.ci, seed=args.seed,
+        model_name=args.model_name,
     )
 
-    out_dir = Path(args.out_dir or f"./out_cross_quarter/{args.state.lower()}_{args.variable}")
+    out_dir_default_suffix = "" if args.model_name == "swin" else f"_{args.model_name}"
+    out_dir = Path(args.out_dir or
+                    f"./out_cross_quarter/{args.state.lower()}_{args.variable}{out_dir_default_suffix}")
     out_dir.mkdir(parents=True, exist_ok=True)
     r2.to_csv(out_dir / "r2_matrix.csv")
     pearson_r.to_csv(out_dir / "pearson_r_matrix.csv")
@@ -277,7 +299,7 @@ def main():
         print(f"Wrote {boot_path} ({len(bootstrap_df)} cell(s), {args.bootstrap_iters} "
               f"iters/cell, {int(args.ci * 100)}% CI)")
 
-    plot_matrix(r2, args.state, args.variable, str(out_dir / "r2_matrix.png"))
+    plot_matrix(r2, args.state, args.variable, str(out_dir / "r2_matrix.png"), model_name=args.model_name)
 
 
 if __name__ == "__main__":
