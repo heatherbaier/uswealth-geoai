@@ -65,8 +65,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_train_config import (  # noqa: E402
-    PROJECT_ROOT, TARGET_CHOICES,
-    load_registry, resolve_state_settings, write_job_file,
+    BACKBONES_NEEDING_BAND_STATS, PROJECT_ROOT, TARGET_CHOICES,
+    load_registry, parse_model_params, resolve_state_settings, write_job_file,
 )
 from generate_validate_config import latest_existing_version  # noqa: E402
 
@@ -87,7 +87,8 @@ def parse_imagery_quarter(token: str):
 
 
 def build_config(state, variable, model_year, model_quarter,
-                  imagery_year, imagery_quarter, version, device, registry):
+                  imagery_year, imagery_quarter, version, device, registry,
+                  model_name="swin", model_params=None):
     st = resolve_state_settings(state, registry)
 
     model_data_root = st["data_root_template"].format(state=state, year=model_year, quarter=model_quarter)
@@ -95,9 +96,18 @@ def build_config(state, variable, model_year, model_quarter,
     model_data_root = model_data_root if model_data_root.endswith("/") else model_data_root + "/"
     model_output_dir = model_data_root + "artifacts/"
 
+    # Must match generate_train_config.py's own exp_base exactly -- see
+    # generate_validate_config.py's identical comment for why.
     exp_base = f"{state}_q{model_quarter}_{model_year}_{variable}"
+    if model_name != "swin":
+        exp_base = f"{exp_base}_{model_name}"
     version = version or latest_existing_version(model_output_dir, exp_base)
     experiment_name = f"{exp_base}_{version}"
+
+    model_params = dict(model_params or {})
+    if model_name in BACKBONES_NEEDING_BAND_STATS:
+        model_params.setdefault("band_mean", st["band_mean"])
+        model_params.setdefault("band_std", st["band_std"])
 
     imagery_data_root = st["data_root_template"].format(state=state, year=imagery_year, quarter=imagery_quarter)
     imagery_base_prefix = st["base_prefix_template"].format(state=state, year=imagery_year, quarter=imagery_quarter)
@@ -128,8 +138,8 @@ def build_config(state, variable, model_year, model_quarter,
             "band_std": st["band_std"],
         },
         "model": {
-            "name": "swin",
-            "params": {"in_channels": st["in_channels"]},
+            "name": model_name,
+            "params": {"in_channels": st["in_channels"], **model_params},
         },
         "validator": {
             "device": device,
@@ -164,6 +174,14 @@ def main():
                          "restricted to its own held-out test set. Include the model's own "
                          "quarter/year here too if you want the diagonal entry generated "
                          "in the same batch.")
+    p.add_argument("--model-name", default="swin",
+                    help="Must match the --model-name --model-year/--model-quarter's run was "
+                         "TRAINED with (default: swin) -- see generate_validate_config.py's "
+                         "identical option for why.")
+    p.add_argument("--model-param", nargs="+", default=None, metavar="KEY=VALUE",
+                    help="Extra model.params entries for --model-name, same as "
+                         "generate_train_config.py's --model-param (e.g. ssl_method=moco). Match "
+                         "whatever --model-year/--model-quarter's run was trained with.")
     p.add_argument("--version", default=None,
                     help="Which trained v<N> of the model to evaluate. Default: latest existing")
     p.add_argument("--device", default="cuda")
@@ -189,12 +207,14 @@ def main():
         PROJECT_ROOT, "configs", "sail", "tlags", args.state, "cross"
     )
     os.makedirs(out_dir, exist_ok=True)
+    model_params = parse_model_params(args.model_param)
 
     for token in args.imagery_quarters:
         imagery_year, imagery_quarter = parse_imagery_quarter(token)
         cfg, experiment_name = build_config(
             args.state, args.variable, args.model_year, args.model_quarter,
             imagery_year, imagery_quarter, args.version, args.device, registry,
+            model_name=args.model_name, model_params=model_params,
         )
 
         tag = f"{experiment_name}_on_{imagery_year}q{imagery_quarter}"
