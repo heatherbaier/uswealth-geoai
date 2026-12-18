@@ -46,12 +46,16 @@ Usage:
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.metrics import r2_score
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline_configs"))
+from generate_train_config import exp_base_suffix, parse_model_params  # noqa: E402
 
 # Experiment dir naming convention shared with build_cross_quarter_r2_matrix.py /
 # analyze_transfer_penalty_landcover.py: artifacts/<state>_q<quarter>_<year>_<variable>_v<N>/
@@ -163,33 +167,39 @@ def main():
                          "has been trained for this state/variable, same reasoning as --variable "
                          "-- this script never builds a model itself, so there's no other way for "
                          "it to know which backbone's runs you mean.")
+    p.add_argument("--model-param", nargs="+", default=None, metavar="KEY=VALUE",
+                    help="Must match the --model-param each run was TRAINED with, e.g. "
+                         "ssl_method=moco -- needed once --model-name covers several variants "
+                         "(see generate_train_config.py's exp_base_suffix()/"
+                         "BACKBONE_DISAMBIGUATING_PARAMS); without it, dino and moco runs for the "
+                         "same state/quarter/year/variable are indistinguishable here too.")
     p.add_argument("--preds-glob", default=None,
                     help="Glob (relative to each q<n>_<year>_s2*/ dir) for the validate-task "
                          "output CSV. Default: artifacts/*/epoch*_valset_*_preds.csv, narrowed by "
-                         "--variable and/or --model-name when given")
+                         "--variable and/or --model-name/--model-param when given")
     p.add_argument("--out-dir", type=Path, default=None,
                     help="Output dir (default: ./out_validation/<state>, narrowed with "
                          "_<variable> and/or _<model-name> when those are given)")
     args = p.parse_args()
 
     # Matches exp_base's real convention exactly: <state>_q<q>_<year>_<variable>
-    # (_<model-name> appended only for a non-"swin" backbone) -- see
-    # generate_train_config.py.
-    name_parts = [p for p in (args.variable, args.model_name) if p]
+    # (_<model-name>[_<disambiguating param value>, e.g. ssl4eo_vit's
+    # ssl_method] appended only for a non-"swin" backbone) -- see
+    # generate_train_config.py's exp_base_suffix().
+    model_params = parse_model_params(args.model_param)
+    model_suffix = exp_base_suffix(args.model_name or "swin", model_params)  # '' or '_<model-name>[_<value>]'
+    model_tag = model_suffix.lstrip("_") or None  # for display/gating, same role "model_name" played before
+    name_suffix = (f"_{args.variable}" if args.variable else "") + model_suffix
 
     preds_glob = args.preds_glob
     if preds_glob is None:
-        preds_glob = (f"artifacts/*_{'_'.join(name_parts)}_v*/epoch*_valset_*_preds.csv"
-                      if name_parts else "artifacts/*/epoch*_valset_*_preds.csv")
+        preds_glob = (f"artifacts/*{name_suffix}_v*/epoch*_valset_*_preds.csv"
+                      if name_suffix else "artifacts/*/epoch*_valset_*_preds.csv")
 
-    if args.out_dir is not None:
-        out_dir = args.out_dir
-    else:
-        suffix = f"_{'_'.join(name_parts)}" if name_parts else ""
-        out_dir = Path(f"./out_validation/{args.state.lower()}{suffix}")
+    out_dir = args.out_dir or Path(f"./out_validation/{args.state.lower()}{name_suffix}")
 
     validate_state(args.state, args.imagery_root, preds_glob, out_dir,
-                    variable=args.variable, model_name=args.model_name)
+                    variable=args.variable, model_name=model_tag)
 
 
 if __name__ == "__main__":
