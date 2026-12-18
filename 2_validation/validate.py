@@ -46,6 +46,7 @@ Usage:
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -53,12 +54,16 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.metrics import r2_score
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline_configs"))
+from generate_train_config import exp_base_suffix, parse_model_params  # noqa: E402
+
 # Experiment dir naming convention shared with build_cross_quarter_r2_matrix.py /
 # analyze_transfer_penalty_landcover.py: artifacts/<state>_q<quarter>_<year>_<variable>_v<N>/
 EXP_DIR_RE = re.compile(r"^.+_q\d_\d{4}_(?P<variable>.+)_v\d+$")
 
 
-def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str | None"):
+def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str | None",
+                            model_name: "str | None" = None):
     quarters = []
     for qdir in sorted(imagery_root.glob("q[1-4]_????_s2*")):
         m = re.match(r"q([1-4])_(\d{4})_s2", qdir.name)
@@ -66,18 +71,24 @@ def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str |
             continue
         quarter, year = int(m.group(1)), int(m.group(2))
         matches = sorted(qdir.glob(preds_glob))
-        if len(matches) > 1 and not variable:
-            # artifacts/*/ matched one experiment dir per trained variable
-            # (see EXP_DIR_RE) -- list what's actually available instead
-            # of guessing, or silently mixing variables' preds together.
-            found_vars = sorted({
+        if len(matches) > 1 and not (variable and model_name):
+            # artifacts/*/ matched more than one experiment dir -- could be
+            # several variables trained here, several backbones (a non-
+            # "swin" --model-name folds into this same segment of the dir
+            # name, see generate_train_config.py's exp_base), or both.
+            # List what's actually there instead of guessing or silently
+            # mixing them together. EXP_DIR_RE can't cleanly separate
+            # variable from model-name within this one captured group
+            # (variable names themselves contain underscores), so this
+            # shows the whole segment -- still enough to tell what's ambiguous.
+            found = sorted({
                 vm.group("variable") for p in matches
                 if (vm := EXP_DIR_RE.match(p.parent.name))
             })
-            hint = f" ({', '.join(found_vars)})" if found_vars else ""
+            hint = f" ({', '.join(found)})" if found else ""
             print(f"Skipping {qdir.name}: found {len(matches)} preds CSVs matching "
-                  f"'{preds_glob}' -- multiple variables trained here{hint}; "
-                  f"pass --variable to pick one")
+                  f"'{preds_glob}' -- multiple variables and/or backbones trained here{hint}; "
+                  f"pass --variable and/or --model-name to pick one")
             continue
         if len(matches) != 1:
             print(f"Skipping {qdir.name}: found {len(matches)} preds CSVs "
@@ -89,8 +100,8 @@ def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str |
     return quarters
 
 
-def validate_state(state, imagery_root, preds_glob, out_dir, variable=None):
-    quarters = discover_quarter_preds(imagery_root, preds_glob, variable)
+def validate_state(state, imagery_root, preds_glob, out_dir, variable=None, model_name=None):
+    quarters = discover_quarter_preds(imagery_root, preds_glob, variable, model_name)
     if not quarters:
         raise SystemExit(f"No quarters found under {imagery_root} matching '{preds_glob}'")
     print(f"[{state}] Found {len(quarters)} validated quarters")
@@ -126,7 +137,8 @@ def validate_state(state, imagery_root, preds_glob, out_dir, variable=None):
         ax.set_xticks(list(x))
         ax.set_xticklabels(summary["label"], rotation=45, ha="right")
         ax.set_ylabel(ylabel)
-        ax.set_title(f"{state.upper()}: {ylabel} by quarter")
+        model_tag = f" ({model_name})" if model_name else ""
+        ax.set_title(f"{state.upper()}{model_tag}: {ylabel} by quarter")
         ax.grid(True, alpha=0.3)
         plt.tight_layout()
         plt.savefig(out_dir / fname, dpi=150)
@@ -147,28 +159,47 @@ def main():
                          "required once more than one variable has been trained for this state "
                          "(each gets its own artifacts/<...>_<variable>_v<N>/ experiment dir, so "
                          "the default --preds-glob then matches more than one)")
+    p.add_argument("--model-name", default=None,
+                    help="Narrow to runs trained with this --model-name (e.g. satlas_swin, "
+                         "ssl4eo_vit), matching generate_train_config.py's own exp_base suffix "
+                         "convention (a non-'swin' backbone's experiment dir is "
+                         "..._<variable>_<model-name>_v<N>). Needed once more than one backbone "
+                         "has been trained for this state/variable, same reasoning as --variable "
+                         "-- this script never builds a model itself, so there's no other way for "
+                         "it to know which backbone's runs you mean.")
+    p.add_argument("--model-param", nargs="+", default=None, metavar="KEY=VALUE",
+                    help="Must match the --model-param each run was TRAINED with, e.g. "
+                         "ssl_method=moco -- needed once --model-name covers several variants "
+                         "(see generate_train_config.py's exp_base_suffix()/"
+                         "BACKBONE_DISAMBIGUATING_PARAMS); without it, dino and moco runs for the "
+                         "same state/quarter/year/variable are indistinguishable here too.")
     p.add_argument("--preds-glob", default=None,
                     help="Glob (relative to each q<n>_<year>_s2*/ dir) for the validate-task "
-                         "output CSV. Default: artifacts/*/epoch*_valset_*_preds.csv, narrowed to "
-                         "artifacts/*_<variable>_v*/epoch*_valset_*_preds.csv when --variable is given")
+                         "output CSV. Default: artifacts/*/epoch*_valset_*_preds.csv, narrowed by "
+                         "--variable and/or --model-name/--model-param when given")
     p.add_argument("--out-dir", type=Path, default=None,
-                    help="Output dir (default: ./out_validation/<state>, or "
-                         "./out_validation/<state>_<variable> when --variable is given)")
+                    help="Output dir (default: ./out_validation/<state>, narrowed with "
+                         "_<variable> and/or _<model-name> when those are given)")
     args = p.parse_args()
+
+    # Matches exp_base's real convention exactly: <state>_q<q>_<year>_<variable>
+    # (_<model-name>[_<disambiguating param value>, e.g. ssl4eo_vit's
+    # ssl_method] appended only for a non-"swin" backbone) -- see
+    # generate_train_config.py's exp_base_suffix().
+    model_params = parse_model_params(args.model_param)
+    model_suffix = exp_base_suffix(args.model_name or "swin", model_params)  # '' or '_<model-name>[_<value>]'
+    model_tag = model_suffix.lstrip("_") or None  # for display/gating, same role "model_name" played before
+    name_suffix = (f"_{args.variable}" if args.variable else "") + model_suffix
 
     preds_glob = args.preds_glob
     if preds_glob is None:
-        preds_glob = (f"artifacts/*_{args.variable}_v*/epoch*_valset_*_preds.csv" if args.variable
-                      else "artifacts/*/epoch*_valset_*_preds.csv")
+        preds_glob = (f"artifacts/*{name_suffix}_v*/epoch*_valset_*_preds.csv"
+                      if name_suffix else "artifacts/*/epoch*_valset_*_preds.csv")
 
-    if args.out_dir is not None:
-        out_dir = args.out_dir
-    elif args.variable:
-        out_dir = Path(f"./out_validation/{args.state.lower()}_{args.variable}")
-    else:
-        out_dir = Path(f"./out_validation/{args.state.lower()}")
+    out_dir = args.out_dir or Path(f"./out_validation/{args.state.lower()}{name_suffix}")
 
-    validate_state(args.state, args.imagery_root, preds_glob, out_dir, variable=args.variable)
+    validate_state(args.state, args.imagery_root, preds_glob, out_dir,
+                    variable=args.variable, model_name=model_tag)
 
 
 if __name__ == "__main__":

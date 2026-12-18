@@ -51,7 +51,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_train_config import (  # noqa: E402
     BACKBONES_NEEDING_BAND_STATS, PROJECT_ROOT, TARGET_CHOICES,
-    load_registry, parse_model_params, resolve_state_settings, write_job_file,
+    exp_base_suffix, load_registry, parse_model_params, resolve_state_settings, write_job_file,
 )
 
 
@@ -87,21 +87,22 @@ def build_config(state, year, quarter, variable, version, new, device, registry,
     data_root = data_root if data_root.endswith("/") else data_root + "/"
     output_dir = data_root + "artifacts/"
 
-    # Must match generate_train_config.py's own exp_base exactly -- that's
-    # the directory name a real `task: train` run for this backbone
-    # actually wrote (see that script's comment on why non-"swin" backbones
-    # get their own suffix), so this is what finds it, not just naming
-    # symmetry for its own sake.
-    exp_base = f"{state}_q{quarter}_{year}_{variable}"
-    if model_name != "swin":
-        exp_base = f"{exp_base}_{model_name}"
-    version = version or latest_existing_version(output_dir, exp_base)
-    experiment_name = f"{exp_base}_{version}"
-
     model_params = dict(model_params or {})
     if model_name in BACKBONES_NEEDING_BAND_STATS:
         model_params.setdefault("band_mean", st["band_mean"])
         model_params.setdefault("band_std", st["band_std"])
+
+    # Must match generate_train_config.py's own exp_base exactly -- that's
+    # the directory name a real `task: train` run for this backbone/variant
+    # actually wrote (see that script's exp_base_suffix() for why a non-
+    # "swin" backbone, and some backbones' own further variants like
+    # ssl4eo_vit's ssl_method, get their own suffix), so this is what finds
+    # it, not just naming symmetry for its own sake. Pass the SAME
+    # --model-param you trained with, or this resolves to the wrong variant
+    # (or fails to find it at all).
+    exp_base = f"{state}_q{quarter}_{year}_{variable}{exp_base_suffix(model_name, model_params)}"
+    version = version or latest_existing_version(output_dir, exp_base)
+    experiment_name = f"{exp_base}_{version}"
 
     cfg = {
         "task": "validate",
@@ -172,16 +173,17 @@ def main():
     args = p.parse_args()
 
     registry = load_registry()
+    model_params = parse_model_params(args.model_param)
     cfg, experiment_name = build_config(
         args.state, args.year, args.quarter, args.variable,
         args.version, args.new, args.device, registry,
-        model_name=args.model_name, model_params=parse_model_params(args.model_param),
+        model_name=args.model_name, model_params=model_params,
     )
 
-    model_suffix = "" if args.model_name == "swin" else f"_{args.model_name}"
     out_path = args.out or os.path.join(
         PROJECT_ROOT, "configs", "sail", "tlags", args.state,
-        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}{model_suffix}_validate.yml"
+        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}"
+        f"{exp_base_suffix(args.model_name, model_params)}_validate.yml"
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as f:

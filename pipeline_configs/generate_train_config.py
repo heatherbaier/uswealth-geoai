@@ -98,6 +98,36 @@ REGISTRY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state_
 # that z-score -- see e.g. sail's SatlasSwinRegressor/SSL4EOVitRegressor.
 BACKBONES_NEEDING_BAND_STATS = {"satlas_swin", "ssl4eo_vit"}
 
+# Some backbones cover several genuinely different pretrained checkpoints
+# under the SAME --model-name (e.g. ssl4eo_vit's dino/moco/mae -- one sail
+# wrapper class, selected via model.params.ssl_method, see
+# sail/src/sail/models/ssl4eo_vit.py). Without this, two of those variants
+# trained for the same state/quarter/year/variable would get the EXACT same
+# exp_base and just land at the next free v<N> -- next_version()/
+# latest_existing_version() have no way to tell them apart, so "the latest
+# existing version" (every validate script's own default) would silently
+# resolve to whichever variant was trained MOST RECENTLY, not whichever one
+# you actually asked for. Mapped here (model_name -> ordered list of
+# model_params keys) so every script that reconstructs or matches this
+# naming convention stays in sync via exp_base_suffix() below, instead of
+# six copies of this logic drifting apart.
+BACKBONE_DISAMBIGUATING_PARAMS = {"ssl4eo_vit": ["ssl_method"]}
+
+
+def exp_base_suffix(model_name: str, model_params: dict) -> str:
+    """'' for the default "swin" backbone (every existing run's
+    experiment_name/checkpoint path stays byte-identical to before
+    --model-name existed); otherwise '_<model_name>' plus '_<value>' for
+    each of that backbone's own BACKBONE_DISAMBIGUATING_PARAMS actually
+    present in model_params, e.g. '_ssl4eo_vit_dino' vs '_ssl4eo_vit_moco'."""
+    if model_name == "swin":
+        return ""
+    parts = [model_name]
+    for key in BACKBONE_DISAMBIGUATING_PARAMS.get(model_name, []):
+        if key in (model_params or {}):
+            parts.append(str(model_params[key]))
+    return "_" + "_".join(parts)
+
 
 def load_registry(path=REGISTRY_PATH):
     with open(path) as f:
@@ -154,19 +184,10 @@ def build_config(state, year, quarter, variable, epochs, lr, batch_size, version
     data_root = data_root if data_root.endswith("/") else data_root + "/"
     output_dir = data_root + "artifacts/"
 
-    # Only non-default backbones get folded into exp_base -- keeps every
-    # existing/default "swin" run's experiment_name and checkpoint path
-    # byte-identical to before this option existed. A second backbone
-    # trained on the same state/quarter/year/variable needs its own name
-    # here, same reasoning as variable already being in exp_base: two
-    # different things trained on the same (state, quarter, year) must not
-    # silently share one version-numbered output_dir.
-    exp_base = f"{state}_q{quarter}_{year}_{variable}"
-    if model_name != "swin":
-        exp_base = f"{exp_base}_{model_name}"
-    version = version or next_version(output_dir, exp_base)
-    experiment_name = f"{exp_base}_{version}"
-
+    # model_params must be settled BEFORE exp_base below -- a disambiguating
+    # key like ssl4eo_vit's ssl_method has to already be in there for
+    # exp_base_suffix() to fold it in (band_mean/band_std, auto-filled
+    # next, never participate in exp_base -- only user-supplied params do).
     model_params = dict(model_params or {})
     if model_name in BACKBONES_NEEDING_BAND_STATS:
         # These backbones re-scale sail's z-scored image batch into their
@@ -176,6 +197,19 @@ def build_config(state, year, quarter, variable, epochs, lr, batch_size, version
         # passed to the dataset above, not a copy that could drift.
         model_params.setdefault("band_mean", st["band_mean"])
         model_params.setdefault("band_std", st["band_std"])
+
+    # Only non-default backbones get folded into exp_base -- keeps every
+    # existing/default "swin" run's experiment_name and checkpoint path
+    # byte-identical to before this option existed. A second backbone (or
+    # a second variant of the SAME backbone, e.g. ssl4eo_vit's dino vs
+    # moco -- see exp_base_suffix()/BACKBONE_DISAMBIGUATING_PARAMS above)
+    # trained on the same state/quarter/year/variable needs its own name
+    # here, same reasoning as variable already being in exp_base: two
+    # different things trained on the same (state, quarter, year) must not
+    # silently share one version-numbered output_dir.
+    exp_base = f"{state}_q{quarter}_{year}_{variable}{exp_base_suffix(model_name, model_params)}"
+    version = version or next_version(output_dir, exp_base)
+    experiment_name = f"{exp_base}_{version}"
 
     cfg = {
         "task": "train",
@@ -266,16 +300,17 @@ def main():
     args = p.parse_args()
 
     registry = load_registry()
+    model_params = parse_model_params(args.model_param)
     cfg, experiment_name = build_config(
         args.state, args.year, args.quarter, args.variable,
         args.epochs, args.lr, args.batch_size, args.version, registry,
-        model_name=args.model_name, model_params=parse_model_params(args.model_param),
+        model_name=args.model_name, model_params=model_params,
     )
 
-    model_suffix = "" if args.model_name == "swin" else f"_{args.model_name}"
     out_path = args.out or os.path.join(
         PROJECT_ROOT, "configs", "sail", "tlags", args.state,
-        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}{model_suffix}_train.yml"
+        f"{args.state}_{args.year}_q{args.quarter}_{args.variable}"
+        f"{exp_base_suffix(args.model_name, model_params)}_train.yml"
     )
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as f:

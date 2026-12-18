@@ -101,7 +101,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_train_config import (  # noqa: E402
     BACKBONES_NEEDING_BAND_STATS, PROJECT_ROOT, TARGET_CHOICES,
-    load_registry, parse_model_params, resolve_state_settings, write_job_file,
+    exp_base_suffix, load_registry, parse_model_params, resolve_state_settings, write_job_file,
 )
 from generate_validate_config import latest_existing_version  # noqa: E402
 
@@ -125,20 +125,18 @@ def build_config(model_state, variable, model_year, model_quarter,
     model_data_root = model_data_root if model_data_root.endswith("/") else model_data_root + "/"
     model_output_dir = model_data_root + "artifacts/"
 
-    # Must match generate_train_config.py's own exp_base exactly -- see
-    # generate_validate_config.py's identical comment for why.
-    exp_base = f"{model_state}_q{model_quarter}_{model_year}_{variable}"
-    if model_name != "swin":
-        exp_base = f"{exp_base}_{model_name}"
-    version = version or latest_existing_version(model_output_dir, exp_base)
-    experiment_name = f"{exp_base}_{version}"
-
     # The MODEL's own (source-state) band_mean/band_std, matching
     # dataset.band_mean/band_std below -- same reasoning, same source.
     model_params = dict(model_params or {})
     if model_name in BACKBONES_NEEDING_BAND_STATS:
         model_params.setdefault("band_mean", model_st["band_mean"])
         model_params.setdefault("band_std", model_st["band_std"])
+
+    # Must match generate_train_config.py's own exp_base exactly -- see
+    # generate_validate_config.py's identical comment for why.
+    exp_base = f"{model_state}_q{model_quarter}_{model_year}_{variable}{exp_base_suffix(model_name, model_params)}"
+    version = version or latest_existing_version(model_output_dir, exp_base)
+    experiment_name = f"{exp_base}_{version}"
 
     imagery_st = resolve_state_settings(imagery_state, registry)
     imagery_data_root = imagery_st["data_root_template"].format(
