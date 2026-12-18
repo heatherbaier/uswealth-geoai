@@ -58,7 +58,8 @@ from sklearn.metrics import r2_score
 EXP_DIR_RE = re.compile(r"^.+_q\d_\d{4}_(?P<variable>.+)_v\d+$")
 
 
-def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str | None"):
+def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str | None",
+                            model_name: "str | None" = None):
     quarters = []
     for qdir in sorted(imagery_root.glob("q[1-4]_????_s2*")):
         m = re.match(r"q([1-4])_(\d{4})_s2", qdir.name)
@@ -66,18 +67,24 @@ def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str |
             continue
         quarter, year = int(m.group(1)), int(m.group(2))
         matches = sorted(qdir.glob(preds_glob))
-        if len(matches) > 1 and not variable:
-            # artifacts/*/ matched one experiment dir per trained variable
-            # (see EXP_DIR_RE) -- list what's actually available instead
-            # of guessing, or silently mixing variables' preds together.
-            found_vars = sorted({
+        if len(matches) > 1 and not (variable and model_name):
+            # artifacts/*/ matched more than one experiment dir -- could be
+            # several variables trained here, several backbones (a non-
+            # "swin" --model-name folds into this same segment of the dir
+            # name, see generate_train_config.py's exp_base), or both.
+            # List what's actually there instead of guessing or silently
+            # mixing them together. EXP_DIR_RE can't cleanly separate
+            # variable from model-name within this one captured group
+            # (variable names themselves contain underscores), so this
+            # shows the whole segment -- still enough to tell what's ambiguous.
+            found = sorted({
                 vm.group("variable") for p in matches
                 if (vm := EXP_DIR_RE.match(p.parent.name))
             })
-            hint = f" ({', '.join(found_vars)})" if found_vars else ""
+            hint = f" ({', '.join(found)})" if found else ""
             print(f"Skipping {qdir.name}: found {len(matches)} preds CSVs matching "
-                  f"'{preds_glob}' -- multiple variables trained here{hint}; "
-                  f"pass --variable to pick one")
+                  f"'{preds_glob}' -- multiple variables and/or backbones trained here{hint}; "
+                  f"pass --variable and/or --model-name to pick one")
             continue
         if len(matches) != 1:
             print(f"Skipping {qdir.name}: found {len(matches)} preds CSVs "
@@ -89,8 +96,8 @@ def discover_quarter_preds(imagery_root: Path, preds_glob: str, variable: "str |
     return quarters
 
 
-def validate_state(state, imagery_root, preds_glob, out_dir, variable=None):
-    quarters = discover_quarter_preds(imagery_root, preds_glob, variable)
+def validate_state(state, imagery_root, preds_glob, out_dir, variable=None, model_name=None):
+    quarters = discover_quarter_preds(imagery_root, preds_glob, variable, model_name)
     if not quarters:
         raise SystemExit(f"No quarters found under {imagery_root} matching '{preds_glob}'")
     print(f"[{state}] Found {len(quarters)} validated quarters")
@@ -126,7 +133,8 @@ def validate_state(state, imagery_root, preds_glob, out_dir, variable=None):
         ax.set_xticks(list(x))
         ax.set_xticklabels(summary["label"], rotation=45, ha="right")
         ax.set_ylabel(ylabel)
-        ax.set_title(f"{state.upper()}: {ylabel} by quarter")
+        model_tag = f" ({model_name})" if model_name else ""
+        ax.set_title(f"{state.upper()}{model_tag}: {ylabel} by quarter")
         ax.grid(True, alpha=0.3)
         plt.tight_layout()
         plt.savefig(out_dir / fname, dpi=150)
@@ -147,28 +155,41 @@ def main():
                          "required once more than one variable has been trained for this state "
                          "(each gets its own artifacts/<...>_<variable>_v<N>/ experiment dir, so "
                          "the default --preds-glob then matches more than one)")
+    p.add_argument("--model-name", default=None,
+                    help="Narrow to runs trained with this --model-name (e.g. satlas_swin, "
+                         "ssl4eo_vit), matching generate_train_config.py's own exp_base suffix "
+                         "convention (a non-'swin' backbone's experiment dir is "
+                         "..._<variable>_<model-name>_v<N>). Needed once more than one backbone "
+                         "has been trained for this state/variable, same reasoning as --variable "
+                         "-- this script never builds a model itself, so there's no other way for "
+                         "it to know which backbone's runs you mean.")
     p.add_argument("--preds-glob", default=None,
                     help="Glob (relative to each q<n>_<year>_s2*/ dir) for the validate-task "
-                         "output CSV. Default: artifacts/*/epoch*_valset_*_preds.csv, narrowed to "
-                         "artifacts/*_<variable>_v*/epoch*_valset_*_preds.csv when --variable is given")
+                         "output CSV. Default: artifacts/*/epoch*_valset_*_preds.csv, narrowed by "
+                         "--variable and/or --model-name when given")
     p.add_argument("--out-dir", type=Path, default=None,
-                    help="Output dir (default: ./out_validation/<state>, or "
-                         "./out_validation/<state>_<variable> when --variable is given)")
+                    help="Output dir (default: ./out_validation/<state>, narrowed with "
+                         "_<variable> and/or _<model-name> when those are given)")
     args = p.parse_args()
+
+    # Matches exp_base's real convention exactly: <state>_q<q>_<year>_<variable>
+    # (_<model-name> appended only for a non-"swin" backbone) -- see
+    # generate_train_config.py.
+    name_parts = [p for p in (args.variable, args.model_name) if p]
 
     preds_glob = args.preds_glob
     if preds_glob is None:
-        preds_glob = (f"artifacts/*_{args.variable}_v*/epoch*_valset_*_preds.csv" if args.variable
-                      else "artifacts/*/epoch*_valset_*_preds.csv")
+        preds_glob = (f"artifacts/*_{'_'.join(name_parts)}_v*/epoch*_valset_*_preds.csv"
+                      if name_parts else "artifacts/*/epoch*_valset_*_preds.csv")
 
     if args.out_dir is not None:
         out_dir = args.out_dir
-    elif args.variable:
-        out_dir = Path(f"./out_validation/{args.state.lower()}_{args.variable}")
     else:
-        out_dir = Path(f"./out_validation/{args.state.lower()}")
+        suffix = f"_{'_'.join(name_parts)}" if name_parts else ""
+        out_dir = Path(f"./out_validation/{args.state.lower()}{suffix}")
 
-    validate_state(args.state, args.imagery_root, preds_glob, out_dir, variable=args.variable)
+    validate_state(args.state, args.imagery_root, preds_glob, out_dir,
+                    variable=args.variable, model_name=args.model_name)
 
 
 if __name__ == "__main__":
